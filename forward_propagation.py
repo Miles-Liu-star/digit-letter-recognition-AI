@@ -40,8 +40,8 @@ if __name__ == "__main__":
     b3 = np.zeros((n_output, 1)) # 第三层偏置
 
     # 随机的测试样本
-    image = np.random.randn(MAX_N, MAX_N) # 一张随机生成的明度图片
-    X_sample = image.reshape(n_feature, 1)
+    image = np.random.randint(0, 256, size = (MAX_N, MAX_N), dtype = np.uint8) # 一张随机生成的明度图片
+    X_sample = image.reshape(n_feature, 1) / 255.0 # 拉伸 + 归一化
 
 
     # 运行前向传播
