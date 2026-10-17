@@ -2,7 +2,7 @@ import numpy as np
 
 # 激活函数
 def sigmoid(x):
-    return 1 / (1 + np.exp(-x))
+    return np.where( x > 0, 1 / (1 + np.exp(-x)), np.exp(x)/(1 + np.exp(x)) ) # 根据矩阵数值正负选择公式 防止e^x溢出
 
 def softmax(z):
     exp_z = np.exp(z - np.max(z)) # 减去最大值防止指数溢出
