@@ -2,11 +2,19 @@ import numpy as np
 
 # 激活函数
 def sigmoid(x):
-    return np.where( x > 0, 1 / (1 + np.exp(-x)), np.exp(x)/(1 + np.exp(x)) ) # 根据矩阵数值正负选择公式 防止e^x溢出
+    x = np.asarray(x)
+    result = np.empty_like(x, dtype = float)
+    positive = x >= 0
+    negative = ~positive
+    result[positive] = 1 / (1 + np.exp(-x[positive]))
+    exp_x = np.exp(x[negative])
+    result[negative] = exp_x / (1 + exp_x)
+    return result
 
 def softmax(z):
-    exp_z = np.exp(z - np.max(z)) # 减去最大值防止指数溢出
-    return exp_z / np.sum(exp_z)
+    z = np.asarray(z)
+    exp_z = np.exp(z - np.max(z, axis = 0, keepdims = True)) # 按样本（每列）减去最大值防止指数溢出
+    return exp_z / np.sum(exp_z, axis = 0, keepdims = True) # 按样本（每列）归一化
 
 # 前向传播函数
 def forward_propagation(X, W1, b1, W2, b2, W3, b3):

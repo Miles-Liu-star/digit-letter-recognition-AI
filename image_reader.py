@@ -12,5 +12,5 @@ def image_reader(file_name):
 	return brightness_array
 
 if __name__ == "__main__":
-	file_name = "2.png"
+	file_name = "4.png"
 	image_reader(file_name)
