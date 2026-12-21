@@ -1,4 +1,6 @@
 import numpy as np
+import random
+import time
 from pathlib import Path
 
 from forward_propagation import sigmoid, softmax
@@ -6,9 +8,6 @@ from image_reader import image_reader
 
 # 初始学习率
 LEARNING_RATE = 0.01
-
-IMAGE_FILE_NAME = "4.png"
-IMAGE_INDEX = 2
 
 # 读取模型权重文件
 def load_model_weights(file_name):
@@ -61,8 +60,7 @@ def backward_propagation(X, Y, W1, b1, W2, b2, W3, b3):
 
     return dW1, db1, dW2, db2, dW3, db3
 
-
-if __name__ == "__main__":
+def backward_task():
     # 从模型权重文件中读取三层权重
     W1 = load_model_weights("w1.txt")
     n_feature = W1.shape[1] # 特征值数量
@@ -75,10 +73,14 @@ if __name__ == "__main__":
     b1 = load_model_weights("b1.txt")
     b2 = load_model_weights("b2.txt")
     b3 = load_model_weights("b3.txt")
+    
+    IMAGE_INDEX = random.randint(0, 9)
+    IMAGE_COUNT = [11,11,15,29,37,20,10,25,17,14]
+    IMAGE_FILE_NAME = (str)(random.randint(0, IMAGE_COUNT[IMAGE_INDEX])) + ".jpg"
 
     # 读取图片
     if IMAGE_FILE_NAME:
-        image = image_reader(IMAGE_FILE_NAME)
+        image = image_reader(IMAGE_INDEX, IMAGE_FILE_NAME)
     else:
         image = np.random.randint(0, 256, size = (n_feature, 1), dtype = np.uint8) # 一张随机生成的明度图片
 
@@ -109,6 +111,7 @@ if __name__ == "__main__":
     save_model_weights("b2.txt", b2)
     save_model_weights("b3.txt", b3)
 
+
     print("本次训练修改了以下参数：")
     print_parameter_update("W1", W1, dW1)
     print_parameter_update("b1", b1, db1)
@@ -116,3 +119,17 @@ if __name__ == "__main__":
     print_parameter_update("b2", b2, db2)
     print_parameter_update("W3", W3, dW3)
     print_parameter_update("b3", b3, db3)
+    print('\n')
+
+if __name__ == "__main__":
+    i = 1
+    start_time = time.time()
+    run_seconds = 1000
+    try:
+        while time.time() - start_time <= run_seconds:
+            print("这是第"+(str)(i)+"次训练："+'\n',flush= True)
+            backward_task()
+            time.sleep(1)
+            i += 1
+    except KeyboardInterrupt:
+        print("当前已运行"+(str)(i)+"次, "+"已停止训练")
