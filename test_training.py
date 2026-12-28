@@ -141,3 +141,52 @@ except OSError:
             np.testing.assert_array_equal(old, new)
         with contextlib.redirect_stdout(io.StringIO()):
             train.backward_task()
+
+    @unittest.skipUnless(store.os.name == "nt", "Windows sharing semantics")
+    def test_windows_temporary_lock(self):
+        import threading
+        path = self.root / "w1.txt"
+        with path.open("rb") as reader:
+            timer = threading.Timer(0.12, reader.close)
+            timer.start()
+            try:
+                store.atomic_write(path, b"replacement")
+            finally:
+                timer.join()
+        self.assertEqual(path.read_bytes(), b"replacement")
+
+    @unittest.skipUnless(store.os.name == "nt", "Windows sharing semantics")
+    def test_windows_persistent_lock(self):
+        initial = store.load_model()
+        updated = tuple(w + 1 for w in initial)
+        with (self.root / "w1.txt").open("rb"), patch.object(store.time, "sleep"):
+            with self.assertWarnsRegex(UserWarning, "TXT"):
+                store.save_model(updated)
+                recovered = store.load_model()
+            for a, b in zip(updated, recovered):
+                np.testing.assert_array_equal(a, b)
+        with self.assertWarns(UserWarning):
+            store.load_model()
+        for name, w in zip(store.SHAPES, updated):
+            np.testing.assert_array_equal(store.decode(name, (self.root / name).read_bytes()), w)
+        with (self.root / ".current.zip").open("rb"), patch.object(store.time, "sleep"):
+            with self.assertRaises(PermissionError):
+                store.save_model(initial)
+        for a, b in zip(store.load_model(), updated):
+            np.testing.assert_array_equal(a, b)
+
+    def test_accuracy_interval(self):
+        accuracy = train.accuracy
+        shutil.copytree(accuracy.ROOT / "images", self.root / "images")
+        weights = store.load_model()
+        with patch.object(accuracy, "ROOT", self.root), contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(train, "backward_task", side_effect=[weights]*201 + [KeyboardInterrupt]), patch.object(train.time, "sleep"):
+                train.run_training()
+            reports = sorted((self.root / "accuracy_reports").glob("*.txt"))
+            self.assertEqual(len(reports), 2)
+            for group, report in enumerate(reports, 1):
+                lines = report.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(lines), 11)
+                self.assertIn(f"group{group:03d}_step{100*group}_", report.name)
+                self.assertIn(f"第 {group} 个 100", lines[-1])
+            self.assertEqual(len(accuracy.evaluate().read_text(encoding="utf-8").splitlines()), 11)

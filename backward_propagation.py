@@ -1,6 +1,7 @@
 import numpy as np
 import random
 import time
+import accuracy
 from model_store import training_lock, load_model, save_model
 
 from forward_propagation import sigmoid, softmax
@@ -54,7 +55,7 @@ def backward_task():
     with training_lock():
         weights = load_model()
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            _train_step(*weights)
+            return _train_step(*weights)
 
 
 def _train_step(W1, b1, W2, b2, W3, b3):
@@ -90,7 +91,8 @@ def _train_step(W1, b1, W2, b2, W3, b3):
     b3 = b3 - LEARNING_RATE * db3
 
     # 保存更新后的模型权重
-    save_model((W1, b1, W2, b2, W3, b3))
+    updated = (W1, b1, W2, b2, W3, b3)
+    save_model(updated)
 
     print("本次训练修改了以下参数：")
     print_parameter_update("W1", W1, dW1)
@@ -101,21 +103,33 @@ def _train_step(W1, b1, W2, b2, W3, b3):
     print_parameter_update("b3", b3, db3)
     print('\n')
 
-if __name__ == "__main__":
-    i = 1
-    start_time = time.time()
-    run_seconds = 1000
+    return updated
+
+
+def run_training(run_seconds=100):
+    completed = 0
+    start_time = time.monotonic()
     try:
-        while time.time() - start_time <= run_seconds:
-            print("这是第"+(str)(i)+"次训练："+'\n',flush= True)
+        while time.monotonic() - start_time <= run_seconds:
+            print(f"这是第 {completed + 1} 次训练：", flush=True)
             try:
-                backward_task()
+                weights = backward_task()
             except FloatingPointError as exc:
-                print(f"第 {i} 轮数值异常，跳过本轮: {exc}")
+                print(f"数值异常，跳过本轮，不计入训练次数: {exc}")
             except (OSError, ValueError) as exc:
-                print(f"第 {i} 轮安全停止: {exc}。重启时将检查并恢复模型。")
+                print(f"第 {completed + 1} 轮安全停止: {exc}。重启时将检查并恢复模型。")
                 break
+            else:
+                completed += 1
+                if completed % accuracy.INTERVAL == 0:
+                    try:
+                        accuracy.evaluate(completed=completed, weights=weights)
+                    except (OSError, ValueError, FloatingPointError) as exc:
+                        print(f"第 {completed} 次训练已完成，正确率检查失败，继续训练: {exc}")
             time.sleep(0.01)
-            i += 1
     except KeyboardInterrupt:
-        print("当前已运行"+(str)(i)+"次, "+"已停止训练")
+        print(f"本次运行已完成 {completed} 次训练，已停止训练")
+
+
+if __name__ == "__main__":
+    run_training()

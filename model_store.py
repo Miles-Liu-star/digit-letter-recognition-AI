@@ -4,6 +4,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import tempfile
+import time
 import warnings
 from zipfile import BadZipFile, ZipFile
 
@@ -61,6 +62,10 @@ def encode(name, matrix):
     return data
 
 
+def _busy(exc):
+    return getattr(exc, "winerror", None) in (5, 32, 33)
+
+
 def atomic_write(path, data):
     with tempfile.NamedTemporaryFile(dir=MODEL, delete=False) as tmp:
         temp = Path(tmp.name)
@@ -75,9 +80,22 @@ def atomic_write(path, data):
     try:
         if temp.read_bytes() != data:
             raise OSError(f"{path}: 写入校验失败")
-        os.replace(temp, path)
+        # Retry only the rename, never the gradient update or the transaction.
+        delays = iter((0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.5))
+        while True:
+            try:
+                os.replace(temp, path)
+                break
+            except OSError as exc:
+                delay = next(delays, None)
+                if not _busy(exc) or delay is None:
+                    raise
+                time.sleep(delay)
     finally:
-        temp.unlink(missing_ok=True)
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError as exc:
+            warnings.warn(f"临时文件清理失败: {exc}")
 
 
 def snapshot(files):
@@ -88,19 +106,33 @@ def snapshot(files):
     return buf.getvalue()
 
 
-def publish(files):
+def publish(files, *, repair=False):
+    # Only called after a complete, validated checkpoint is available.
     for name, data in files.items():
-        atomic_write(MODEL / name, data)
+        target = MODEL / name
+        try:
+            if repair:
+                if target.exists() and target.read_bytes() == data:
+                    continue
+                warnings.warn(f"{name} 与检查点不一致，正在恢复")
+            atomic_write(target, data)
+        except OSError as exc:
+            if not _busy(exc):
+                raise
+            warnings.warn(f"{name} 访问受限，TXT 导出未完成，训练继续使用完整检查点，"
+                          f"下轮重试。请检查占用或权限: {exc}")
+            return
 
 
-def load_model():
+def load_model(*, read_only=False):
     """Caller holds training_lock through save_model. Repair interrupted exports."""
     current = MODEL / ".current.zip"
     previous = MODEL / ".previous.zip"
     if not current.exists() and not previous.exists():
         files = {name: (MODEL / name).read_bytes() for name in SHAPES}
         weights = tuple(decode(k, v) for k, v in files.items())
-        atomic_write(current, snapshot(files))
+        if not read_only:
+            atomic_write(current, snapshot(files))
         return weights
 
     for path in (current, previous):
@@ -112,14 +144,14 @@ def load_model():
         except (FileNotFoundError, BadZipFile, KeyError, ValueError, EOFError) as exc:
             warnings.warn(f"{path.name} 检查点不可用: {exc}")
             continue
+        if read_only:
+            if path == previous:
+                warnings.warn("使用上一轮有效检查点进行预测")
+            return weights
         if path == previous:
             warnings.warn("正在恢复上一轮有效检查点")
             atomic_write(current, raw)
-        for name, data in files.items():
-            target = MODEL / name
-            if not target.exists() or target.read_bytes() != data:
-                warnings.warn(f"{name} 与检查点不一致，正在恢复")
-                atomic_write(target, data)
+        publish(files, repair=True)
         return weights
     raise ValueError("无有效检查点，已停止以保护现有模型")
 
