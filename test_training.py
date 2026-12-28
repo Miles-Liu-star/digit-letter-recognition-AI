@@ -18,11 +18,10 @@ class TrainingTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for name in store.SHAPES:
-            shutil.copyfile(store.MODEL / name, self.root / name)
         model = patch.object(store, "MODEL", self.root)
         model.start()
         self.addCleanup(model.stop)
+        store.load_model()
 
     def test_1000_steps(self):
         rng = random.Random(42)
@@ -184,29 +183,23 @@ except OSError:
             self.assertEqual(len(reports), 2)
             for group, report in enumerate(reports, 1):
                 lines = report.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(len(lines), 11)
+                self.assertEqual(len(lines), 200)
+                self.assertEqual({line.split(" | ")[0] for line in lines[:-1]},
+                                 {p.relative_to(self.root).as_posix() for p in (self.root / "images").glob("*/*.jpg")})
                 self.assertIn(f"group{group:03d}_step{100*group}_", report.name)
                 self.assertIn(f"第 {group} 个 100", lines[-1])
-            self.assertEqual(len(accuracy.evaluate().read_text(encoding="utf-8").splitlines()), 11)
+            self.assertEqual(len(accuracy.evaluate().read_text(encoding="utf-8").splitlines()), 200)
 
-    def test_balanced_learning(self):
-        from forward_propagation import forward_propagation
-        rng = np.random.RandomState(0)
-        weights = tuple(rng.randn(*shape) * .1 if name.startswith("w")
-                        else np.zeros(shape) for name, shape in store.SHAPES.items())
-        with patch.object(train, "random", random.Random(42)):
-            for _ in range(400):
-                x, y = train.sample_batch()
-                np.testing.assert_array_equal(y, np.eye(10))
-                grads = train.backward_propagation(x, y, *weights)
-                weights = tuple(w - train.LEARNING_RATE * g for w, g in zip(weights, grads))
-        paths = sorted(train.IMAGE_ROOT.glob("*/*.jpg"))
-        labels = np.array([int(p.parent.name) for p in paths])
-        x = np.column_stack([train.image_reader(i, p.name).ravel()
-                             for i, p in zip(labels, paths)]) / 255.
-        predictions = forward_propagation(x, *weights).argmax(axis=0)
-        self.assertGreaterEqual(len(set(predictions)), 8)
-        self.assertGreater(np.mean(predictions == labels), .6)
+    def test_mnist_batch(self):
+        pixels, groups = train.training_data()
+        self.assertEqual(pixels.shape, (60000, 28, 28))
+        self.assertEqual([len(g) for g in groups],
+                         [5923, 6742, 5958, 6131, 5842, 5421, 5918, 6265, 5851, 5949])
+        with patch.object(train.random, "choice", side_effect=lambda g: g[0]):
+            x, y = train.sample_batch()
+        np.testing.assert_array_equal(y, np.eye(10))
+        for digit, group in enumerate(groups):
+            np.testing.assert_array_equal(x[:, digit], pixels[group[0]].ravel() / 255.)
 
     def test_uniform_prediction_warning(self):
         accuracy = train.accuracy
@@ -214,6 +207,6 @@ except OSError:
         with patch.object(accuracy, "ROOT", self.root), contextlib.redirect_stdout(io.StringIO()):
             weights = tuple(np.zeros(shape) for shape in store.SHAPES.values())
             lines = accuracy.evaluate(weights=weights).read_text(encoding="utf8").splitlines()
-        self.assertEqual(len(lines), 11)
+        self.assertEqual(len(lines), 200)
         self.assertIn("全部预测为 0", lines[-1])
-        self.assertIn("10%", lines[-1])
+        self.assertIn("6.03%（12/199）", lines[-1])

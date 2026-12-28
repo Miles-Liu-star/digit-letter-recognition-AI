@@ -25,15 +25,11 @@ def preprocess(image):
 
 
 def read_image(image_path):
-    with Image.open(image_path) as image:
-        return preprocess(image)
+    path = Path(image_path)
+    return _cached_image(path, path.stat().st_mtime_ns)
 
 
 @lru_cache(maxsize=256)
-def _cached_image(path, modified):
-    return read_image(path)
-
-
-def image_reader(index, file_name):
-    path = Path(__file__).resolve().parent / "images" / str(index) / file_name
-    return _cached_image(path, path.stat().st_mtime_ns)
+def _cached_image(image_path, modified):
+    with Image.open(image_path) as image:
+        return preprocess(image)

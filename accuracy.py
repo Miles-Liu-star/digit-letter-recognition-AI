@@ -1,6 +1,6 @@
-"""每类随机抽取一张训练图片，用同一组已保存的权重进行预测。"""
+"""遍历全部 199 张自写测试图片，用同一组已保存的权重进行预测。"""
 from datetime import datetime
-import random
+
 
 from main import ROOT, predict, read_weights
 
@@ -11,7 +11,6 @@ INTERVAL = 100
 def evaluate(*, completed=None, weights=None):
     if weights is None:
         weights = read_weights()
-    sampler = random.Random()
     label = suffix = ""
     if completed is not None:
         group = completed // INTERVAL
@@ -20,12 +19,13 @@ def evaluate(*, completed=None, weights=None):
     lines = []
     predictions = set()
     correct = 0
-    for digit in range(10):
-        folder = ROOT / "images" / str(digit)
-        candidates = sorted(p for p in folder.glob("*.jpg") if p.is_file())
-        if not candidates:
-            raise FileNotFoundError(f"{folder} 中没有可测试的 JPG 图片")
-        path = sampler.choice(candidates)
+    cases = [(digit, path) for digit in range(10)
+             for path in sorted((ROOT / "images" / str(digit)).glob("*.jpg"),
+                                key=lambda p: int(p.stem)) if path.is_file()]
+    total = len(cases)
+    if total != 199 or len({digit for digit, _ in cases}) != 10:
+        raise ValueError(f"测试集应包含 0～9 共 199 张图片，实际找到 {total} 张")
+    for digit, path in cases:
         prediction = predict(path, weights)
         predictions.add(prediction)
         match = prediction == digit
@@ -35,14 +35,14 @@ def evaluate(*, completed=None, weights=None):
 
     warning = ""
     if len(predictions) == 1:
-        warning = f" | 警告：10 张图片全部预测为 {prediction}，请检查模型是否偏向单一类别"
-    lines.append(f"{label}训练集抽样正确率 {correct / 10:.0%}（{correct}/10）{warning}")
+        warning = f" | 警告：{total} 张图片全部预测为 {prediction}，请检查模型是否偏向单一类别"
+    lines.append(f"{label}手写测试集正确率 {correct / total:.2%}（{correct}/{total}）{warning}")
     folder = ROOT / "accuracy_reports"
     folder.mkdir(exist_ok=True)
     report = folder / f"accuracy_{suffix}{datetime.now():%Y%m%d_%H%M%S_%f}.txt"
     with report.open("x", encoding="utf-8") as output:
         output.write("\n".join(lines) + "\n")
-    print("\n".join(lines))
+    print(lines[-1])
     print(f"报告已保存到 {report}")
     return report
 

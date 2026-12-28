@@ -10,7 +10,7 @@ from zipfile import BadZipFile, ZipFile
 
 import numpy as np
 
-MODEL = Path(__file__).resolve().parent / "model"
+MODEL = Path(__file__).resolve().parent / "model" / "mnist"
 SHAPES = {"w1.txt": (16, 784), "b1.txt": (16, 1),
           "w2.txt": (16, 16), "b2.txt": (16, 1),
           "w3.txt": (10, 16), "b3.txt": (10, 1)}
@@ -18,6 +18,7 @@ SHAPES = {"w1.txt": (16, 784), "b1.txt": (16, 1),
 
 @contextmanager
 def training_lock():
+    MODEL.mkdir(parents=True, exist_ok=True)
     with (MODEL / ".training.lock").open("a+b") as lock:
         lock.seek(0)
         try:
@@ -81,7 +82,10 @@ def atomic_write(path, data):
         if temp.read_bytes() != data:
             raise OSError(f"{path}: 写入校验失败")
         # Retry only the rename, never the gradient update or the transaction.
-        delays = iter((0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.5))
+        delays = [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.5]
+        if path.suffix == ".zip":
+            delays.extend([1.0] * 10)
+        delays = iter(delays)
         while True:
             try:
                 os.replace(temp, path)
@@ -129,6 +133,16 @@ def load_model(*, read_only=False):
     current = MODEL / ".current.zip"
     previous = MODEL / ".previous.zip"
     if not current.exists() and not previous.exists():
+        if not any((MODEL / name).exists() for name in SHAPES):
+            if read_only:
+                raise ValueError("请先运行 backward_propagation.py 训练 MNIST 模型")
+            rng = np.random.RandomState(0)
+            weights = tuple(rng.randn(*shape) * 0.1 if name.startswith("w")
+                            else np.zeros(shape) for name, shape in SHAPES.items())
+            files = {k: encode(k, v) for k, v in zip(SHAPES, weights)}
+            atomic_write(current, snapshot(files))
+            publish(files)
+            return weights
         files = {name: (MODEL / name).read_bytes() for name in SHAPES}
         weights = tuple(decode(k, v) for k, v in files.items())
         if not read_only:

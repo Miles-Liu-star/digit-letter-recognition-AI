@@ -10,3 +10,5 @@ Thumbs.db
 /model/.previous.zip
 /model/w1.txt.original
 __pycache__/
+/data/MNIST/
+/model/mnist/

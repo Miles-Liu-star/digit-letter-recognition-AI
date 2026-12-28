@@ -6,22 +6,33 @@ from pathlib import Path
 from model_store import training_lock, load_model, save_model
 
 from forward_propagation import sigmoid, softmax
-from image_reader import image_reader
+from functools import lru_cache
 
 # 每次各取一个数字，使用十张图片的平均梯度。
 LEARNING_RATE = 1.0
-IMAGE_ROOT = Path(__file__).resolve().parent / "images"
+DATA_ROOT = Path(__file__).resolve().parent / "data"
+
+
+@lru_cache(maxsize=1)
+def training_data():
+    from torchvision.datasets import MNIST
+
+    dataset = MNIST(root=str(DATA_ROOT), train=True, download=True)
+    pixels = dataset.data.numpy()
+    labels = dataset.targets.numpy()
+    if pixels.shape != (60000, 28, 28) or labels.shape != (60000,):
+        raise ValueError("MNIST 训练集尺寸错误")
+    groups = tuple(np.flatnonzero(labels == digit) for digit in range(10))
+    if any(not len(g) for g in groups) or sum(map(len, groups)) != len(labels):
+        raise ValueError("MNIST 标签不完整")
+    return pixels, groups
 
 
 def sample_batch():
-    columns = []
-    for digit in range(10):
-        paths = sorted((IMAGE_ROOT / str(digit)).glob("*.jpg"))
-        if not paths:
-            raise ValueError(f"数字 {digit} 缺少训练图片")
-        image = image_reader(digit, random.choice(paths).name)
-        columns.append(image.ravel())
-    return np.column_stack(columns) / 255.0, np.eye(10)
+    pixels, groups = training_data()
+    indices = [random.choice(group) for group in groups]
+    # MNIST 已经是黑底亮字，按标签 0 到 9 排列各列。
+    return pixels[indices].reshape(10, 784).T.copy() / 255.0, np.eye(10)
 
 
 # 打印参数更新信息
@@ -102,11 +113,14 @@ def _train_step(W1, b1, W2, b2, W3, b3):
     return updated
 
 
-def run_training(run_seconds=100):
+def run_training(run_seconds=100, *, max_steps=None):
+    training_data()  # 首次下载不占训练时间，也不占用模型锁
     completed = 0
     start_time = time.monotonic()
     try:
         while time.monotonic() - start_time <= run_seconds:
+            if max_steps is not None and completed >= max_steps:
+                break
             print(f"这是第 {completed + 1} 次训练：", flush=True)
             try:
                 weights = backward_task()

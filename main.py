@@ -24,5 +24,5 @@ def predict(path, weights):
 
 
 if __name__ == "__main__":
-    path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "test-images" / "1.png"
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "test-images" / "2.png"
     print(f"{path.name} 预测数字为 {predict(path, read_weights())}")
