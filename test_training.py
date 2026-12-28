@@ -30,12 +30,10 @@ class TrainingTests(unittest.TestCase):
         with patch.object(train, "random", rng), contextlib.redirect_stdout(io.StringIO()):
             for step in range(1000):
                 state = rng.getstate()
-                label = rng.randint(0, 9)
-                index = rng.randint(0, [11,11,15,29,37,20,10,25,17,14][label])
+                x, y = train.sample_batch()
                 rng.setstate(state)
-                x = train.image_reader(label, f"{index}.jpg").reshape(-1, 1) / 255.
-                grads = train.backward_propagation(x, np.eye(10)[:, [label]], *weights)
-                weights = tuple(w - 0.01 * g for w, g in zip(weights, grads))
+                grads = train.backward_propagation(x, y, *weights)
+                weights = tuple(w - train.LEARNING_RATE * g for w, g in zip(weights, grads))
                 train.backward_task()
                 for name, w in zip(store.SHAPES, weights):
                     raw = (self.root / name).read_bytes()
@@ -190,3 +188,32 @@ except OSError:
                 self.assertIn(f"group{group:03d}_step{100*group}_", report.name)
                 self.assertIn(f"第 {group} 个 100", lines[-1])
             self.assertEqual(len(accuracy.evaluate().read_text(encoding="utf-8").splitlines()), 11)
+
+    def test_balanced_learning(self):
+        from forward_propagation import forward_propagation
+        rng = np.random.RandomState(0)
+        weights = tuple(rng.randn(*shape) * .1 if name.startswith("w")
+                        else np.zeros(shape) for name, shape in store.SHAPES.items())
+        with patch.object(train, "random", random.Random(42)):
+            for _ in range(400):
+                x, y = train.sample_batch()
+                np.testing.assert_array_equal(y, np.eye(10))
+                grads = train.backward_propagation(x, y, *weights)
+                weights = tuple(w - train.LEARNING_RATE * g for w, g in zip(weights, grads))
+        paths = sorted(train.IMAGE_ROOT.glob("*/*.jpg"))
+        labels = np.array([int(p.parent.name) for p in paths])
+        x = np.column_stack([train.image_reader(i, p.name).ravel()
+                             for i, p in zip(labels, paths)]) / 255.
+        predictions = forward_propagation(x, *weights).argmax(axis=0)
+        self.assertGreaterEqual(len(set(predictions)), 8)
+        self.assertGreater(np.mean(predictions == labels), .6)
+
+    def test_uniform_prediction_warning(self):
+        accuracy = train.accuracy
+        shutil.copytree(accuracy.ROOT / "images", self.root / "images")
+        with patch.object(accuracy, "ROOT", self.root), contextlib.redirect_stdout(io.StringIO()):
+            weights = tuple(np.zeros(shape) for shape in store.SHAPES.values())
+            lines = accuracy.evaluate(weights=weights).read_text(encoding="utf8").splitlines()
+        self.assertEqual(len(lines), 11)
+        self.assertIn("全部预测为 0", lines[-1])
+        self.assertIn("10%", lines[-1])

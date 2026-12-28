@@ -2,13 +2,27 @@ import numpy as np
 import random
 import time
 import accuracy
+from pathlib import Path
 from model_store import training_lock, load_model, save_model
 
 from forward_propagation import sigmoid, softmax
 from image_reader import image_reader
 
-# 初始学习率
-LEARNING_RATE = 0.01
+# 每次各取一个数字，使用十张图片的平均梯度。
+LEARNING_RATE = 1.0
+IMAGE_ROOT = Path(__file__).resolve().parent / "images"
+
+
+def sample_batch():
+    columns = []
+    for digit in range(10):
+        paths = sorted((IMAGE_ROOT / str(digit)).glob("*.jpg"))
+        if not paths:
+            raise ValueError(f"数字 {digit} 缺少训练图片")
+        image = image_reader(digit, random.choice(paths).name)
+        columns.append(image.ravel())
+    return np.column_stack(columns) / 255.0, np.eye(10)
+
 
 # 打印参数更新信息
 def print_parameter_update(name, parameter, gradient):
@@ -33,7 +47,7 @@ def backward_propagation(X, Y, W1, b1, W2, b2, W3, b3):
     A3 = softmax(Z3)
 
     # 输出层误差：softmax 与交叉熵损失的组合导数
-    dZ3 = A3 - Y
+    dZ3 = (A3 - Y) / X.shape[1]
     dW3 = np.dot(dZ3, A2.T)
     db3 = np.sum(dZ3, axis = 1, keepdims = True)
 
@@ -59,25 +73,7 @@ def backward_task():
 
 
 def _train_step(W1, b1, W2, b2, W3, b3):
-    n_feature = W1.shape[1]
-    n_output = W3.shape[0]
-    IMAGE_INDEX = random.randint(0, 9)
-    IMAGE_COUNT = [11,11,15,29,37,20,10,25,17,14]
-    IMAGE_FILE_NAME = (str)(random.randint(0, IMAGE_COUNT[IMAGE_INDEX])) + ".jpg"
-
-    # 读取图片
-    if IMAGE_FILE_NAME:
-        image = image_reader(IMAGE_INDEX, IMAGE_FILE_NAME)
-    else:
-        image = np.random.randint(0, 256, size = (n_feature, 1), dtype = np.uint8) # 一张随机生成的明度图片
-
-    if image.size != n_feature:
-        raise ValueError(f"图片像素数量必须为 {n_feature}，当前为 {image.size}")
-    X = image.reshape(n_feature, 1) / 255.0 # 拉伸为单样本列向量并归一化
-
-    # 单热编码标签（4.png 对应数字 4）
-    Y = np.zeros((n_output, 1))
-    Y[IMAGE_INDEX, 0] = 1
+    X, Y = sample_batch()
 
     # 运行一次反向传播
     dW1, db1, dW2, db2, dW3, db3 = backward_propagation(X, Y, W1, b1, W2, b2, W3, b3)
