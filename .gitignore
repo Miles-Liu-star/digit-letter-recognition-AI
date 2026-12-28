@@ -5,3 +5,8 @@
 # 系统生成垃圾文件
 .DS_Store
 Thumbs.db
+/model/.training.lock
+/model/.current.zip
+/model/.previous.zip
+/model/w1.txt.original
+__pycache__/

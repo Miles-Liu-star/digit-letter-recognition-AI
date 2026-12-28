@@ -1,23 +1,13 @@
 import numpy as np
 import random
 import time
-from pathlib import Path
+from model_store import training_lock, load_model, save_model
 
 from forward_propagation import sigmoid, softmax
 from image_reader import image_reader
 
 # 初始学习率
 LEARNING_RATE = 0.01
-
-# 读取模型权重文件
-def load_model_weights(file_name):
-    model_path = Path(__file__).resolve().parent / "model" / file_name
-    return np.loadtxt(model_path, ndmin = 2)
-
-# 保存模型权重文件
-def save_model_weights(file_name, weights):
-    model_path = Path(__file__).resolve().parent / "model" / file_name
-    np.savetxt(model_path, weights)
 
 # 打印参数更新信息
 def print_parameter_update(name, parameter, gradient):
@@ -61,19 +51,15 @@ def backward_propagation(X, Y, W1, b1, W2, b2, W3, b3):
     return dW1, db1, dW2, db2, dW3, db3
 
 def backward_task():
-    # 从模型权重文件中读取三层权重
-    W1 = load_model_weights("w1.txt")
-    n_feature = W1.shape[1] # 特征值数量
-    n_hidden = W1.shape[0] # 每个隐藏层的神经元数量
-    n_output = 10 # 输出类别数
-    W2 = load_model_weights("w2.txt")
-    W3 = load_model_weights("w3.txt")
+    with training_lock():
+        weights = load_model()
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            _train_step(*weights)
 
-    # 从模型权重文件中读取三层偏置
-    b1 = load_model_weights("b1.txt")
-    b2 = load_model_weights("b2.txt")
-    b3 = load_model_weights("b3.txt")
-    
+
+def _train_step(W1, b1, W2, b2, W3, b3):
+    n_feature = W1.shape[1]
+    n_output = W3.shape[0]
     IMAGE_INDEX = random.randint(0, 9)
     IMAGE_COUNT = [11,11,15,29,37,20,10,25,17,14]
     IMAGE_FILE_NAME = (str)(random.randint(0, IMAGE_COUNT[IMAGE_INDEX])) + ".jpg"
@@ -104,13 +90,7 @@ def backward_task():
     b3 = b3 - LEARNING_RATE * db3
 
     # 保存更新后的模型权重
-    save_model_weights("w1.txt", W1)
-    save_model_weights("w2.txt", W2)
-    save_model_weights("w3.txt", W3)
-    save_model_weights("b1.txt", b1)
-    save_model_weights("b2.txt", b2)
-    save_model_weights("b3.txt", b3)
-
+    save_model((W1, b1, W2, b2, W3, b3))
 
     print("本次训练修改了以下参数：")
     print_parameter_update("W1", W1, dW1)
@@ -128,7 +108,13 @@ if __name__ == "__main__":
     try:
         while time.time() - start_time <= run_seconds:
             print("这是第"+(str)(i)+"次训练："+'\n',flush= True)
-            backward_task()
+            try:
+                backward_task()
+            except FloatingPointError as exc:
+                print(f"第 {i} 轮数值异常，跳过本轮: {exc}")
+            except (OSError, ValueError) as exc:
+                print(f"第 {i} 轮安全停止: {exc}。重启时将检查并恢复模型。")
+                break
             time.sleep(1)
             i += 1
     except KeyboardInterrupt:

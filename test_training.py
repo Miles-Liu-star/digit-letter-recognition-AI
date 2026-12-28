@@ -1,0 +1,143 @@
+import contextlib
+import io
+import random
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+import backward_propagation as train
+import model_store as store
+
+
+class TrainingTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for name in store.SHAPES:
+            shutil.copyfile(store.MODEL / name, self.root / name)
+        model = patch.object(store, "MODEL", self.root)
+        model.start()
+        self.addCleanup(model.stop)
+
+    def test_1000_steps(self):
+        rng = random.Random(42)
+        weights = store.load_model()
+        with patch.object(train, "random", rng), contextlib.redirect_stdout(io.StringIO()):
+            for step in range(1000):
+                state = rng.getstate()
+                label = rng.randint(0, 9)
+                index = rng.randint(0, [11,11,15,29,37,20,10,25,17,14][label])
+                rng.setstate(state)
+                x = train.image_reader(label, f"{index}.jpg").reshape(-1, 1) / 255.
+                grads = train.backward_propagation(x, np.eye(10)[:, [label]], *weights)
+                weights = tuple(w - 0.01 * g for w, g in zip(weights, grads))
+                train.backward_task()
+                for name, w in zip(store.SHAPES, weights):
+                    raw = (self.root / name).read_bytes()
+                    self.assertNotRegex(raw, rb"[+-][+-]")
+                    self.assertTrue(store.decode(name, raw).tobytes() == w.tobytes(), (step, name))
+
+    def test_interleaved_writers(self):
+        # One sign changes the file offset by one byte for all following rows.
+        path = self.root / "race.txt"
+        with path.open("wb") as a, path.open("wb") as b:
+            def row(stream, value):
+                np.savetxt(stream, [[value]], newline="\r\n")
+                stream.flush()
+            row(a, 1.)
+            row(b, -1.)
+            for value in (-0.5, 7., -2.):
+                row(a, value)
+                row(b, value)
+        raw = path.read_bytes()
+        self.assertIn(b"\r--5.", raw)
+        self.assertIn(b"\r77.", raw)
+        with self.assertRaisesRegex(ValueError, "换行"):
+            store.decode("b1.txt", raw)
+
+    def test_float64(self):
+        f = np.finfo(float)
+        w = -np.ones((16, 784))
+        w[0, :8] = [0., -0., f.smallest_subnormal, -f.smallest_subnormal,
+                    f.max, -f.max, 1.33, -1e-200]
+        for _ in range(20):
+            raw = store.encode("w1.txt", w)
+            self.assertNotRegex(raw, rb"[+-][+-]")
+            self.assertTrue(store.decode("w1.txt", raw).tobytes() == w.tobytes())
+        data = b"+2.5\n-1e-10\n" + b"0\n"*8
+        self.assertEqual(store.decode("b3.txt", data)[1, 0], -1e-10)
+
+    def test_invalid(self):
+        for v in (b"--1", b"+-1", b"NaN", b"-inf", b"1e999", b"1#2", b"1 2"):
+            with self.assertRaisesRegex(ValueError, "b3.txt"):
+                store.decode("b3.txt", v + b"\n" + b"0\n"*9)
+        with self.assertRaisesRegex(ValueError, "形状"):
+            store.decode("b3.txt", b"1\n")
+        weights = store.load_model()
+        weights[-1][0] = np.nan
+        with self.assertRaisesRegex(ValueError, "NaN"):
+            store.save_model(weights)
+        self.assertTrue(np.isfinite(store.load_model()[-1]).all())
+
+    def test_recovery(self):
+        weights = store.load_model()
+        expected = tuple(w + 1 for w in weights)
+        real_write = store.atomic_write
+
+        def interrupt(path, data):
+            if path.name == "w2.txt":
+                raise KeyboardInterrupt
+            real_write(path, data)
+
+        with patch.object(store, "atomic_write", interrupt), self.assertRaises(KeyboardInterrupt):
+            store.save_model(expected)
+        with self.assertWarns(UserWarning):
+            restored = store.load_model()
+        for w, ref in zip(restored, expected):
+            np.testing.assert_array_equal(w, ref)
+        (self.root / ".current.zip").write_bytes(b"truncated")
+        with self.assertWarns(UserWarning):
+            restored = store.load_model()
+        for w, ref in zip(restored, weights):
+            np.testing.assert_array_equal(w, ref)
+
+    def test_lock(self):
+        with store.training_lock():
+            with self.assertRaisesRegex(OSError, "锁定"):
+                train.backward_task()
+        with store.training_lock():
+            pass
+
+    def test_process_contention(self):
+        import subprocess
+        import sys
+        script = """
+import sys
+from pathlib import Path
+import model_store as store
+store.MODEL = Path(sys.argv[1])
+try:
+    with store.training_lock():
+        print('acquired')
+except OSError:
+    print('blocked')
+"""
+        with store.training_lock():
+            output = subprocess.check_output([sys.executable, "-c", script, str(self.root)])
+        self.assertEqual(output.strip(), b"blocked")
+
+    def test_numeric_failure(self):
+        before = store.load_model()
+        with patch.object(train, "backward_propagation", return_value=tuple(
+                np.full_like(w, np.inf) for w in before)):
+            with self.assertRaisesRegex(ValueError, "Infinity"):
+                train.backward_task()
+        for old, new in zip(before, store.load_model()):
+            np.testing.assert_array_equal(old, new)
+        with contextlib.redirect_stdout(io.StringIO()):
+            train.backward_task()
