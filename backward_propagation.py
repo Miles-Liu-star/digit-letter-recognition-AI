@@ -115,7 +115,7 @@ if __name__ == "__main__":
             except (OSError, ValueError) as exc:
                 print(f"第 {i} 轮安全停止: {exc}。重启时将检查并恢复模型。")
                 break
-            time.sleep(1)
+            time.sleep(0.01)
             i += 1
     except KeyboardInterrupt:
         print("当前已运行"+(str)(i)+"次, "+"已停止训练")
